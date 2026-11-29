@@ -8,6 +8,17 @@ const assert=require('node:assert/strict');
   const page=await browser.newPage({viewport:{width:390,height:844}});
   page.on('dialog',dialog=>dialog.accept());
   await page.goto('http://127.0.0.1:8765/demo.html');
+  // A narrow phone must not require horizontal scrolling of the entire page.
+  // Timetable and navigation may scroll inside their own containers.
+  for(const width of [320,390]){
+   await page.setViewportSize({width,height:844});
+   for(const section of ['tasks','calendar','journals','materials']){
+    await page.locator(`[data-page="${section}"]`).first().click();
+    const dimensions=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}));
+    assert.ok(dimensions.scroll<=dimensions.viewport+1,`${section} overflows at ${width}px: ${dimensions.scroll}`);
+   }
+  }
+  await page.setViewportSize({width:390,height:844});
   await page.locator('[data-page="tasks"]').first().click();
   await page.locator('#taskForm [name="title"]').fill('Browser smoke assignment');
   await page.locator('#taskForm [name="date"]').fill('2027-03-15');
