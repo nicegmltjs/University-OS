@@ -64,7 +64,7 @@ This is a beta implementation, not an operational paid service.
 - [ ] Remove original personalized content from public main and commit history safely
 
 ### Automated checks performed
-The app and demo JavaScript were parsed successfully with a JavaScript syntax check. End-to-end browser interaction, accessibility and live Supabase/payment QA have **not** been completed.
+The app and demo JavaScript were parsed successfully with a JavaScript syntax check. Automated mobile Chromium interaction is covered by CI (see latest results below). Accessibility, live Supabase and payment QA remain incomplete.
 
 ## Backup import regression checks
 
@@ -137,4 +137,4 @@ Run `node --test tests/backup-validation.test.cjs` from the repository root. The
 - `tests/cloud-save.test.cjs` covers queued snapshots, user ownership, recovery after failed writes, and rejection of unauthenticated writes.
 - `tests/browser-smoke.cjs` exercises demo task creation, persistence across reload, editing, calendar navigation and journal creation in Chromium.
 - Form validation now rejects impossible dates, invalid task kinds, oversized note bodies and resource URLs; calendar edit buttons wrap in narrow day cells. Backup object URLs are revoked after a short delay to improve Safari download reliability.
-- These checks are **not** a substitute for live Supabase integration, iOS Safari testing, or security review. GitHub Actions must be enabled and its actual run results checked before treating the browser suite as verified.
+- These checks are **not** a substitute for live Supabase integration, iOS Safari testing, or security review. GitHub Actions results for commit `9379f6f` were verified on 2026-11-29: [regression suites and mobile Chromium smoke test](https://github.com/nicegmltjs/University-OS/actions/runs/46178569081) and [quality checks](https://github.com/nicegmltjs/University-OS/actions/runs/46178569101) passed.
