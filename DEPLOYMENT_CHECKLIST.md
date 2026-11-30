@@ -4,7 +4,7 @@
 1. https://supabase.com 에서 프로젝트를 만들고 Authentication → Providers → Email을 설정합니다.
 2. Authentication → URL Configuration에서 실제 서비스 URL과 비밀번호 재설정 리디렉션을 등록합니다.
 3. SQL Editor에서 supabase/schema.sql을 실행합니다. 기존 서비스 DB라면 먼저 백업 및 마이그레이션 검토가 필요합니다.
-4. config.js에 프로젝트 URL과 공개 publishable / anon key만 설정합니다.
+4. 로컬 테스트는 무시되는 config.local.js에 프로젝트 URL과 공개 publishable / anon key만 설정하고 npm run build를 실행합니다.
 5. service_role 키나 secret key는 **절대 GitHub·브라우저 코드에 입력하지 않습니다.**
 6. 서로 다른 테스트 계정 두 개를 만들어 로그인·비밀번호 재설정·데이터 격리·한도·삭제를 확인합니다.
 
@@ -29,5 +29,8 @@
 ## 현재 출시를 막는 항목
 - Supabase 프로젝트 연결 및 2계정 통합 테스트
 - 판매자 결제 계정 선택과 서버 결제·환불 구현
-- 계정 완전 삭제, 정책 문서, 최종 운영 보안 점검
+- 구현된 계정 삭제 서버 함수의 배포·실제 검증, 정책 문서, 최종 운영 보안 점검
 - 기존 공개 이력의 개인정보 정리 승인
+
+## 로컬 베타 준비 (2026-11-30)
+계정 삭제 UI/서버 핸들러, 저장 오류·충돌 보호, 모바일 개선과 자동 테스트를 추가했습니다. 실제 Supabase와 공개 배포는 실행하지 않았습니다. [BETA_TEST_PLAN.md](BETA_TEST_PLAN.md)의 승인 기준으로 검증을 이어갑니다.

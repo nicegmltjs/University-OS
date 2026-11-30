@@ -16,6 +16,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
       - name: Run all regression suites
         run: node --test tests/*.test.cjs
       - name: Check production and demo JavaScript syntax
@@ -31,11 +34,13 @@ jobs:
           console.log('Demo JavaScript syntax OK');
           NODE
 
-      - name: Install Chromium browser test dependency
-        run: |
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
-      - name: Run mobile Chromium smoke test
-        run: |
-          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/uos-http.log 2>&1 &
-          node tests/browser-smoke.cjs
+      - name: Install browser engines
+        run: npx playwright install --with-deps chromium webkit
+      - name: Run local demo and account browser tests
+        run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-failures
+          path: test-results/
+          if-no-files-found: ignore

@@ -9,7 +9,7 @@ assert.ok(start>=0&&end>start,'Cloud persistence function must exist');
 const code=source.slice(start,end)+'\nthis.persist=persist;this.setVersion=x=>{cloudVersion=x};';
 function harness(write){
  const calls=[],alerts=[];
- const ctx={Promise,structuredClone,workspace:{tasks:[]},user:{id:'owner-A'},alert:x=>alerts.push(x),
+ const ctx={sessionEpoch:0,saveFailed:false,dirty:false,navigator:{onLine:true},$:()=>null,validateBackupFile:()=>{},Promise,structuredClone,workspace:{tasks:[]},user:{id:'owner-A'},alert:x=>alerts.push(x),
  supa:{from:table=>{assert.equal(table,'workspaces');const query=(method,payload)=>{
  const filters={};return {eq(k,v){filters[k]=v;return this;},select(columns){assert.equal(columns,'updated_at');return this;},async maybeSingle(){calls.push({method,payload,filters});return write(calls.length);}};
  };return {insert:p=>query('insert',p),update:p=>query('update',p)};}}};
@@ -32,7 +32,7 @@ test('failed cloud write does not block subsequent saves',async()=>{
 test('conflict never advances the version or falls back to insert',async()=>{
  const h=harness(async()=>({data:null,error:null}));h.ctx.setVersion('original');
  assert.equal(await h.ctx.persist(),false);assert.equal(await h.ctx.persist(),false);
- assert.equal(h.calls.length,2);for(const c of h.calls){assert.equal(c.method,'update');assert.equal(c.filters.updated_at,'original');}
+ assert.equal(h.calls.length,1);for(const c of h.calls){assert.equal(c.method,'update');assert.equal(c.filters.updated_at,'original');}
  assert.equal(h.alerts.length,2);
 });
 test('unauthenticated save is rejected',async()=>{

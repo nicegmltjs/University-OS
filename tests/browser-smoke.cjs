@@ -3,16 +3,16 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 (async()=>{
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
  try{
   const page=await browser.newPage({viewport:{width:390,height:844}});
   page.on('dialog',dialog=>dialog.accept());
-  await page.goto('http://127.0.0.1:8765/demo.html');
+  await page.goto((process.env.UOS_TEST_URL||'http://127.0.0.1:8765')+'/demo.html');
   // A narrow phone must not require horizontal scrolling of the entire page.
   // Timetable and navigation may scroll inside their own containers.
   for(const width of [320,390]){
    await page.setViewportSize({width,height:844});
-   for(const section of ['tasks','calendar','journals','materials']){
+   for(const section of ['home','courses','tasks','calendar','journals','materials','settings','plans']){
     await page.locator(`[data-page="${section}"]`).first().click();
     const dimensions=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}));
     assert.ok(dimensions.scroll<=dimensions.viewport+1,`${section} overflows at ${width}px: ${dimensions.scroll}`);

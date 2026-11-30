@@ -41,7 +41,7 @@ test('production cloud writes are queued and account scoped',()=>{
  const source=fs.readFileSync('app.js','utf8');
  assert.match(source,/const snap=structuredClone\(workspace\),owner=user\?\.id/);
  assert.match(source,/writeQueue\.catch\(\(\)=>\{\}\)\.then/);
- assert.match(source,/await writeQueue\.catch\(\(\)=>\{\}\);const \{data:\{user:u\}\}/);
+ assert.match(source,/await uiQueue;await writeQueue\.catch/);
 });
 test('demo handles localStorage quota errors',()=>{
  const source=fs.readFileSync('demo.html','utf8');

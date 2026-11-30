@@ -2,6 +2,30 @@
 
 This branch replaces the original personal prototype with a generic app. It has no embedded timetable, fixed exam milestones, private course names or personal task data.
 
+## 로컬 개발 시작 (2026-11-30)
+
+브랜치: `feature/multiuser-freemium`. `main` 수정·병합, 결제 활성화, 공개 배포는 하지 않습니다.
+
+```sh
+npm ci
+npm run build
+npm run dev
+```
+
+Node.js 22 이상이 필요합니다. `http://127.0.0.1:8765/demo.html`에서 로컬 데모를 열 수 있습니다. 계정 앱은 전용 Supabase 테스트 프로젝트 연결이 필요합니다. `app.js`는 npm 의존성을 사용하므로 루트 HTML을 직접 서빙하지 말고 빌드된 `dist/`를 사용하세요.
+
+`npm test`는 회귀·삭제 핸들러·PostgreSQL RLS 테스트를 실행합니다. `npx playwright install chromium webkit` 후 `npm run test:browser`로 브라우저 검증을 실행합니다. 의존성은 `package-lock.json`에 고정되어 있습니다.
+
+자세한 연결 절차, 자동 테스트의 범위와 실제 2계정/휴대폰 승인 기준은 [BETA_TEST_PLAN.md](BETA_TEST_PLAN.md)를 참고하세요. 계정 삭제 UI와 서버 함수는 구현되어 있으나 실제 Supabase 서버에 배포·검증되지는 않았습니다.
+
+### 이번 안정화 변경
+
+- 인증 이벤트를 초기화 시점부터 수신하고, 복구 화면과 계정 전환을 분리합니다. 이전 계정의 비동기 조회는 새 화면에 반영하지 않습니다.
+- 저장 중 중복 변경을 막고, 실패 시 폼 입력을 복원합니다. 오프라인/저장 중/실패/충돌 상태를 표시하며 충돌 후에는 최신 데이터 로드 전 추가 쓰기를 막습니다.
+- 손상된 서버 데이터는 빈 데이터로 대체하지 않고 로드를 거부합니다. 저장 전에도 백업과 같은 검증을 적용합니다.
+- 서버에서 현재 비밀번호를 확인한 뒤 인증 계정을 삭제하는 함수와 명시적 확인 모달을 제공합니다. 계정 삭제와 학습 데이터 초기화는 구분됩니다.
+- 320px 모바일 레이아웃, 가로 메뉴, 터치 대상, 입력 글자 크기, 포커스 표시를 보강했습니다.
+
 ## Implemented
 - Email/password signup and login via Supabase Auth (email confirmation according to Supabase settings)
 - Row-level-security protected per-user JSON workspace
@@ -14,7 +38,7 @@ This branch replaces the original personal prototype with a generic app. It has 
 ## Setup required before running
 1. Create your own Supabase project. Enable email provider in Auth, configure confirmed redirect URLs and application domain.
 2. Run \`supabase/schema.sql\` in SQL Editor. Review the RLS policies and grants.
-3. Enter the **public project URL** and **public anon/publishable key** in \`config.js\`.
+3. Enter the **public project URL** and **public anon/publishable key** in ignored `config.local.js`, then rebuild.
    Never add your \`service_role\` key to a public repository.
 4. Serve with an HTTP server and test with two separate email accounts.
 5. Deploy only after checking sign-up, sign-in/out, account isolation, limits, backups and mobile UX.
@@ -33,7 +57,7 @@ Recommended backend flow:
 - RLS blocks users reading each other's workspaces.
 - FREE quotas are checked **again on the database** by a trigger.
 - The source repository is public; don't assume UI-hidden features are protected intellectual property.
-- For a production service, add deletion workflow, privacy policy, terms, password recovery UX, transaction records, monitoring, strong import validation, schema migration, payment/refund flows, and security/QA tests.
+- For a production service, verify deletion and recovery against live Supabase; finalize privacy policy, terms, monitoring, schema migration and security QA. Payment remains a separate disabled feature.
 - Old personal data **still exists in the main branch and Git history**. Do not publish/share the original repository as a sanitized app. Remove/rewrite sensitive history separately after making backups and considering GitHub forks/caches. This branch does not alter original history.
 
 ## Project files

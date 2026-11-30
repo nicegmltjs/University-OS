@@ -95,6 +95,28 @@ body[data-theme] .calendar-date-button:hover,body[data-theme] .calendar-date-but
 .subject-card:hover,.subject-card:focus-visible{border-color:var(--accent,#427b58);transform:translateY(-1px);outline-offset:2px}
 .subject-card-name{font-size:15px;font-weight:700;overflow-wrap:anywhere}
 @media(max-width:480px){.subject-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.subject-card{padding:14px;min-height:96px}.subject-card-name{font-size:14px}}
+
+/* Phone layouts keep overflow inside the timetable/calendar, with usable touch targets. */
+.shell>*{min-width:0}.cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+.top>div{min-width:0}h1,h2,h3,p{overflow-wrap:anywhere}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--accent,#427b58);outline-offset:3px}
+.btn:disabled{cursor:wait;opacity:.65}.tt-scroll{overscroll-behavior-x:contain}
+.sync-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0;font-size:13px}
+#syncStatus[data-state="error"],#syncStatus[data-state="conflict"]{color:var(--text,#243a2e);font-weight:700}
+dialog{width:min(440px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;border:1px solid var(--line,#dfe9e1);border-radius:16px;padding:24px;background:var(--surface-bg,#fff);color:var(--text,#243a2e)}
+dialog::backdrop{background:#0008}dialog .field input{background:var(--field-bg,#fff);color:var(--text,#243a2e)}
+@media(max-width:720px){
+ .sidebar{display:block;padding:8px 12px}.brand{margin:0 0 4px;font-size:13px}
+ #nav{display:flex;gap:4px;overflow-x:auto}.nav{flex:0 0 auto;min-height:44px}
+ .main{padding:16px 12px;padding-bottom:max(20px,env(safe-area-inset-bottom))}
+ .card{padding:16px}.top{align-items:flex-start;flex-wrap:wrap}.top h1{font-size:24px}
+ .item{align-items:flex-start;flex-wrap:wrap}.item>.actions{width:100%}
+ .btn,.meeting-line .btn,.editor-bar button,.subject-toolbar .btn{min-height:44px;min-width:44px}
+ .field input,.field select,.field textarea{font-size:16px;min-width:0}
+ .calendar-grid .calendar-date-button{min-width:44px;min-height:44px}
+ #auth{padding:12px}#auth .card{min-width:0}dialog{padding:18px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 </style></head><body><div id="auth"></div><div id="app" class="shell hidden"><aside class="sidebar"><div class="brand">✳ University OS</div><nav id="nav"></nav></aside><main class="main"><div class="top"><div><small id="eyebrow" class="muted"></small><h1 id="heading">My University</h1></div><div class="actions"><span id="plan" class="tag">FREE</span><button class="btn alt" id="logout">로그아웃</button></div></div><div id="content"></div><p class="muted" style="font-size:11px">University OS · 사용자별 데이터 저장 · 베타</p></main></div>
 <script>window.UNIVERSITY_OS_CONFIG={paymentEnabled:false,priceKrw:7900};</script><script>
 const cfg=window.UNIVERSITY_OS_CONFIG||{};

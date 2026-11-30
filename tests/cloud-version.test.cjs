@@ -12,7 +12,7 @@ test('server rejects missing arrays and requires future PRO expiry',()=>{
 test('cloud saves use conditional updates and do not retry stale writes as inserts',async()=>{
  const calls=[], alerts=[];
  let version='v1';
- const context={structuredClone,workspace:{courses:[]},user:{id:'u'},alert:m=>alerts.push(m),supa:{from(){return {update(){calls.push('update');return this},insert(){calls.push('insert');return this},eq(k,v){calls.push([k,v]);return this},select(){return this},async maybeSingle(){return {data:version?{updated_at:version}:null,error:null}}}}}};
+ const context={sessionEpoch:0,saveFailed:false,dirty:false,navigator:{onLine:true},$:()=>null,validateBackupFile:()=>{},structuredClone,workspace:{courses:[]},user:{id:'u'},alert:m=>alerts.push(m),supa:{from(){return {update(){calls.push('update');return this},insert(){calls.push('insert');return this},eq(k,v){calls.push([k,v]);return this},select(){return this},async maybeSingle(){return {data:version?{updated_at:version}:null,error:null}}}}}};
  vm.createContext(context);
  const source=app.slice(app.indexOf('let writeQueue='),app.indexOf('const limits='));
  vm.runInContext(source+';cloudVersion="v0";',context);
@@ -24,5 +24,5 @@ test('cloud saves use conditional updates and do not retry stale writes as inser
  assert.equal(alerts.length,1);
  calls.length=0;
  assert.equal(await vm.runInContext('persist()',context),false);
- assert.equal(calls[0],'update');
+ assert.equal(calls.length,0,'blocked until a fresh cloud load after conflict');
 });

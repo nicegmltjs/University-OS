@@ -1,44 +1,120 @@
-import {createClient} from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+import {createClient} from "@supabase/supabase-js";
 const cfg=window.UNIVERSITY_OS_CONFIG||{};
 const $=id=>document.getElementById(id);
 const safe=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const defaults=()=>({settings:{semester:"",start:"",end:"",theme:"sage",dark:false},courses:[],tasks:[],journals:[],materials:[]});
 const caps={journals:20};
-let supa=null,user=null,plan="free",workspace=defaults(),page="home",busy=false,editing=null,journalQuery="",materialQuery="";
-const isPro=()=>plan==="pro";
+let supa=null,user=null,plan="free",planExpiresAt=null,workspace=defaults(),page="home",busy=false,editing=null,journalQuery="",materialQuery="";
+const isPro=()=>plan==="pro"&&!!planExpiresAt&&new Date(planExpiresAt)>new Date();
 const uid=()=>crypto.randomUUID();
 const cur=()=>new Date().toLocaleDateString("sv-SE");
 function message(text,type="error"){const el=$("message");if(el){el.textContent=text;el.className=type;}}
 function authView(){const ready=!!(cfg.supabaseUrl&&cfg.supabaseAnonKey);
  $("app").classList.add("hidden");$("auth").classList.remove("hidden");
  $("auth").innerHTML='<div class="card"><h1>✳ University OS</h1><p class="muted">나만의 대학 생활을 한곳에서 관리하세요.</p>'+(ready?'<form id="authform"><label class="field">이메일<input id="email" type="email" required autocomplete="email"></label><label class="field">비밀번호<input id="password" type="password" minlength="6" required autocomplete="current-password"></label><div class="actions"><button class="btn" type="submit" value="login">로그인</button><button class="btn alt" type="button" id="signup">회원가입</button><button class="btn alt" type="button" id="resetPassword">비밀번호 재설정</button></div></form><p class="muted">회원가입 시 이메일 확인이 필요할 수 있습니다.</p>':'<p class="notice">아직 서비스 설정이 완료되지 않았습니다. 운영자가 Supabase 연결 정보를 등록하면 회원가입과 로그인을 이용할 수 있습니다.</p>')+'<p id="message" aria-live="polite"></p></div>';
+ if(authNotice)message(authNotice,"success");
  if(!ready)return;
  $("authform").onsubmit=async e=>{e.preventDefault();await authenticate(false);};
  $("signup").onclick=()=>authenticate(true);
- $("resetPassword").onclick=async()=>{const email=$("email").value.trim();if(!email){message("이메일 주소를 먼저 입력해 주세요.");return;}const {error}=await supa.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});message(error?error.message:"계정이 있다면 비밀번호 재설정 안내 메일이 발송됩니다.",error?"error":"success");};
+ $("resetPassword").onclick=async()=>{if(authBusy)return;const email=$("email").value.trim();if(!email||!$("email").checkValidity()){message("올바른 이메일 주소를 먼저 입력해 주세요.");return;}authBusy=true;const button=$("resetPassword");button.disabled=true;try{const {error}=await supa.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});if(error)throw error;message("계정이 있다면 비밀번호 재설정 안내 메일이 발송됩니다.","success");}catch(err){message("메일 발송 실패: "+err.message);}finally{authBusy=false;button.disabled=false;}};
 }
-async function authenticate(create){const email=$("email").value.trim(),password=$("password").value;
- if(!email||password.length<6){message("이메일과 6자 이상 비밀번호를 입력해 주세요.");return;}
- const {error}=create?await supa.auth.signUp({email,password}):await supa.auth.signInWithPassword({email,password});
- if(error){message(error.message);return;}
- if(create){message("가입 요청이 접수되었습니다. 이메일 인증이 설정돼 있다면 메일을 확인해 주세요.","success");return;}
- await enter();
+let authBusy=false,sessionEpoch=0,accountTransition=false,recovering=false,authNotice='';
+let uiQueue=Promise.resolve(),uiBusy=false,saveFailed=false,dirty=false;
+function formDrafts(){return [...document.querySelectorAll('#content form')].map(form=>({id:form.id,fields:[...form.elements].filter(x=>x.name).map(x=>({name:x.name,value:x.value,checked:x.checked}))}));}
+function restoreDrafts(drafts){for(const draft of drafts){const form=$(draft.id);if(!form)continue;for(const field of draft.fields){const el=form.elements.namedItem(field.name);if(!el)continue;el.value=field.value;if(el.type==='checkbox')el.checked=field.checked;}}const body=$('journalBody');if(body&&$('journalPreview'))$('journalPreview').innerHTML=previewMarkdown(body.value);}
+function runUI(fn){
+ if(uiBusy||accountTransition)return Promise.resolve();
+ const drafts=formDrafts(),epoch=sessionEpoch;uiBusy=true;saveFailed=false;
+ uiQueue=(async()=>{try{const result=fn();$('content').inert=true;$('app').setAttribute('aria-busy','true');await result;if(saveFailed&&epoch===sessionEpoch)restoreDrafts(drafts);}catch(err){alert('작업 실패: '+err.message);if(epoch===sessionEpoch)restoreDrafts(drafts);}finally{uiBusy=false;$('content').inert=false;$('app').removeAttribute('aria-busy');}})();
+ return uiQueue;
 }
-function showRecovery(){ $("app").classList.add("hidden");$("auth").classList.remove("hidden");$("auth").innerHTML='<div class="card"><h1>비밀번호 변경</h1><form id="recoveryForm"><label class="field">새 비밀번호<input id="recoveryPassword" type="password" minlength="8" autocomplete="new-password" required></label><button class="btn">비밀번호 변경</button></form><p id="message" aria-live="polite"></p></div>';$("recoveryForm").onsubmit=async e=>{e.preventDefault();const pwd=$("recoveryPassword").value;const {error}=await supa.auth.updateUser({password:pwd});if(error){message(error.message);return;}message("비밀번호가 변경되었습니다. 로그인 후 이용해 주세요.","success");await supa.auth.signOut();setTimeout(authView,250);};}
-async function enter(){await writeQueue.catch(()=>{});const {data:{user:u}}=await supa.auth.getUser();user=u;if(!user){authView();return;}
- const {data:space,error}=await supa.from("workspaces").select("data,updated_at").eq("user_id",user.id).maybeSingle();
- if(error){authView();message("데이터 조회 실패: "+error.message);return;}
- workspace=space?.data&&Array.isArray(space.data.courses)?space.data:defaults();
- cloudVersion=space?.updated_at??null;
- const {data:ent, error:entError}=await supa.from("entitlements").select("plan,expires_at").eq("user_id",user.id).maybeSingle();
- if(entError){authView();message("구독 상태를 확인할 수 없습니다.");return;}
+function clearAccount(){
+ user=null;workspace=defaults();plan='free';planExpiresAt=null;cloudVersion=null;editing=null;page='home';
+ selectedJournalCourse=null;selectedMaterialCourse=null;journalFormOpen=false;materialFormOpen=false;
+ journalQuery='';materialQuery='';monthOffset=0;newTaskKind='task';newTaskDate=null;
+ dirty=false;saveFailed=false;cloudConflict=false;syncState='idle';
+ $('deleteDialog').close();$('deleteForm').reset();$('deleteMessage').textContent='';
+ $('content').replaceChildren();$('nav').replaceChildren();document.body.removeAttribute('data-theme');document.body.removeAttribute('data-dark');
+}
+async function authenticate(create){
+ if(authBusy)return;
+ authNotice='';
+ const email=$('email').value.trim(),password=$('password').value;
+ if(!$('email').checkValidity()||password.length<(create?8:6)){message('이메일과 '+(create?'8':'6')+'자 이상 비밀번호를 입력해 주세요.');return;}
+ authBusy=true;const buttons=[...$('authform').querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);
+ try{const {data,error}=create?await supa.auth.signUp({email,password}):await supa.auth.signInWithPassword({email,password});
+ if(error)throw error;
+ if(create&&!data.session)message('가입 요청이 접수되었습니다. 이메일 인증 메일을 확인해 주세요.','success');
+ }catch(err){message('인증 실패: '+err.message);}finally{authBusy=false;buttons.forEach(x=>x.disabled=false);}
+}
+function showRecovery(){
+ $('app').classList.add('hidden');$('auth').classList.remove('hidden');
+ $('auth').innerHTML='<div class="card"><h1>비밀번호 변경</h1><form id="recoveryForm"><label class="field">새 비밀번호<input id="recoveryPassword" type="password" minlength="8" autocomplete="new-password" required></label><label class="field">새 비밀번호 확인<input id="recoveryConfirm" type="password" minlength="8" autocomplete="new-password" required></label><button class="btn">비밀번호 변경</button></form><p id="message" aria-live="polite"></p></div>';
+ $('recoveryForm').onsubmit=async e=>{e.preventDefault();if(authBusy)return;const pwd=$('recoveryPassword').value;
+ if(pwd.length<8||pwd!==$('recoveryConfirm').value){message('8자 이상의 비밀번호를 동일하게 입력해 주세요.');return;}
+ authBusy=true;const button=e.target.querySelector('button');button.disabled=true;
+ try{const {error}=await supa.auth.updateUser({password:pwd});if(error)throw error;
+ const result=await supa.auth.signOut({scope:'local'});if(result.error)throw result.error;
+ recovering=false;authNotice='비밀번호가 변경되었습니다. 다시 로그인해 주세요.';authView();
+ }catch(err){message('비밀번호 변경 실패: '+err.message);}finally{authBusy=false;button.disabled=false;}};
+}
+async function enter(epoch=sessionEpoch){
+ await uiQueue;await writeQueue.catch(()=>{});
+ if(epoch!==sessionEpoch||recovering)return;
+ const {data:{user:u},error:authError}=await supa.auth.getUser();
+ if(epoch!==sessionEpoch)return;
+ if(authError||!u)throw Error('로그인이 만료되었습니다. 다시 로그인해 주세요.');
+ const {data:space,error}=await supa.from('workspaces').select('data,updated_at').eq('user_id',u.id).maybeSingle();
+ if(epoch!==sessionEpoch)return;
+ if(error)throw Error('데이터 조회 실패: '+error.message);
+ // Invalid stored data must never silently become an empty workspace and overwrite the server.
+ const loaded=space?validateBackupFile({version:2,data:space.data},true):defaults();
+ const {data:ent,error:entError}=await supa.from('entitlements').select('plan,expires_at').eq('user_id',u.id).maybeSingle();
+ if(epoch!==sessionEpoch)return;
+ if(entError)throw Error('구독 상태를 확인할 수 없습니다.');
+ user=u;workspace=loaded;cloudVersion=space?.updated_at??null;
+ planExpiresAt=ent?.expires_at||null;
  plan=ent?.plan==="pro"&&(!!ent.expires_at&&new Date(ent.expires_at)>new Date())?"pro":"free";
- $("auth").classList.add("hidden");$("app").classList.remove("hidden");render();
+ accountTransition=false;cloudConflict=false;dirty=false;syncState=space?'saved':'idle';
+ $('auth').classList.add('hidden');$('app').classList.remove('hidden');render();updateSyncStatus();
+}
+function authChanged(event,session){
+ if(event==='TOKEN_REFRESHED'||event==='USER_UPDATED')return;
+ if(event==='INITIAL_SESSION'&&recovering)return;
+ if(event==='PASSWORD_RECOVERY')recovering=true;
+ else if(event==='SIGNED_OUT')recovering=false;
+ else if(!['INITIAL_SESSION','SIGNED_IN'].includes(event))return;
+ if(event==='SIGNED_IN'&&session?.user?.id===user?.id&&!recovering)return;
+ const epoch=++sessionEpoch;accountTransition=true;$('app').classList.add('hidden');
+ // Supabase auth callbacks stay synchronous: calling auth methods inside them can deadlock.
+ setTimeout(async()=>{try{await uiQueue;await writeQueue.catch(()=>{});if(epoch!==sessionEpoch)return;clearAccount();
+ if(recovering){accountTransition=false;showRecovery();return;}
+ if(!session){accountTransition=false;authView();return;}
+ await enter(epoch);
+ }catch(err){if(epoch!==sessionEpoch)return;clearAccount();accountTransition=false;authView();message(err.message);}},0);
 }
 let writeQueue=Promise.resolve(),cloudVersion=null;
+let pendingWrites=0,syncState='idle',cloudConflict=false;
+function updateSyncStatus(){const el=$('syncStatus');if(!el)return;
+ const offline=typeof navigator!=='undefined'&&!navigator.onLine;
+ el.textContent=offline?'오프라인 · 연결 후 다시 저장해 주세요':({idle:'클라우드 연결됨',saving:'저장 중…',saved:'클라우드 저장 완료',error:'저장 실패 · 입력 내용을 확인하고 다시 저장해 주세요',conflict:'다른 기기에서 변경됨 · 백업 후 최신 데이터 불러오기'})[syncState];
+ el.dataset.state=offline?'error':syncState;const reload=$('reloadCloud');if(reload)reload.hidden=!cloudConflict;
+}
 async function persist(){const snap=structuredClone(workspace),owner=user?.id;if(!owner)return false;
- const job=writeQueue.catch(()=>{}).then(async()=>{if(user?.id!==owner)throw Error("계정이 변경되었습니다.");const query=cloudVersion===null?supa.from("workspaces").insert({user_id:owner,data:snap}):supa.from("workspaces").update({data:snap}).eq("user_id",owner).eq("updated_at",cloudVersion);const {data,error}=await query.select("updated_at").maybeSingle();if(error)throw error;if(!data)throw Error("다른 기기에서 데이터가 변경되었습니다. 현재 데이터를 백업한 후 다시 로그인해 주세요.");cloudVersion=data.updated_at;return true;});writeQueue=job.catch(()=>{});
- try{return await job;}catch(err){alert("저장 실패: "+err.message);return false;}
+ const epoch=sessionEpoch;pendingWrites++;syncState='saving';updateSyncStatus();
+ const job=writeQueue.catch(()=>{}).then(async()=>{
+ if(user?.id!==owner||epoch!==sessionEpoch)throw Error('계정이 변경되었습니다.');
+ if(cloudConflict)throw Error('최신 데이터를 먼저 불러와 주세요.');
+ validateBackupFile({version:2,data:snap},true);
+ if(!navigator.onLine)throw Error('오프라인입니다. 연결 후 다시 저장해 주세요.');
+ const query=cloudVersion===null?supa.from('workspaces').insert({user_id:owner,data:snap}):supa.from('workspaces').update({data:snap}).eq('user_id',owner).eq('updated_at',cloudVersion);
+ const {data,error}=await query.select('updated_at').maybeSingle();
+ if(epoch!==sessionEpoch)throw Error('계정이 변경되었습니다.');
+ if(error){if(error.code==='23505')cloudConflict=true;throw error;}
+ if(!data){cloudConflict=true;throw Error('다른 기기에서 데이터가 변경되었습니다. 현재 데이터를 백업한 후 최신 데이터를 불러와 주세요.');}
+ cloudVersion=data.updated_at;syncState='saved';dirty=false;return true;
+ });writeQueue=job.catch(()=>{});
+ try{return await job;}catch(err){saveFailed=true;syncState=cloudConflict?'conflict':'error';if(epoch===sessionEpoch)alert('저장 실패: '+err.message);return false;}finally{pendingWrites--;updateSyncStatus();}
 }
 const limits=(k)=>isPro()||!(k in caps)?"무제한":caps[k];
 const atLimit=k=>!isPro()&&(k in caps)&&workspace[k].length>=caps[k];
@@ -49,10 +125,12 @@ function courseName(id){return workspace.courses.find(x=>x.id===id)?.name||"기�
 const choices=(selected)=>'<option value="">과목 없음 (선택)</option>'+workspace.courses.map(c=>'<option value="'+safe(c.id)+'" '+(selected===c.id?'selected':'')+'>'+safe(c.name)+'</option>').join("");
 const action=(name,id,label,warning=false)=>'<button class="btn '+(warning?'warn':'alt')+'" data-action="'+name+'" data-id="'+safe(id)+'">'+label+'</button>';
 function render(){
+ if(accountTransition)return;
  document.body.dataset.theme=workspace.settings.theme||"sage";document.body.dataset.dark=!!workspace.settings.dark;
  $("nav").innerHTML=nav();$("plan").textContent=isPro()?"PRO":"FREE";
  const pages={home,courses,tasks,journals,materials,calendar,settings,plans};
  $("content").innerHTML=(pages[page]||home)();
+ updateSyncStatus();
 }
 
 function localDay(n){const d=new Date(n+"T12:00:00");return d.getDay();}
@@ -79,7 +157,7 @@ function courses(){
  title("과목 및 시간표","과목을 등록하면 주간 시간표에 자동으로 표시됩니다");
  const days=["일","월","화","수","목","금","토"];
  const weekdayOptions=[1,2,3,4,5,6,0].map(d=>'<option value="'+d+'">'+days[d]+'요일</option>').join("");
- const editor='<section class="card"><h3>새 과목 등록 · '+workspace.courses.length+'/'+limits("courses")+'</h3><form id="courseForm"><div class="course-form"><label class="field">과목 이름<input name="name" required maxlength="60" placeholder="예: 미적분학"></label><label class="field">강의실<input name="room" placeholder="선택사항"></label><label class="field">수업 요일<select name="day" required>'+weekdayOptions+'</select></label><label class="field">시작 시간<input name="start" type="time" required value="09:00"></label><label class="field">종료 시간<input name="end" type="time" required value="10:15"></label></div><p class="muted">주 2회 이상 수업이라면 과목을 등록한 뒤 아래에서 수업 시간을 추가하세요.</p><button class="btn" type="submit">+ 과목 및 시간표 등록</button></form></section>';
+ const editor='<section class="card"><h3>새 과목 등록 · '+workspace.courses.length+'/'+limits("courses")+'</h3><form id="courseForm"><div class="course-form"><label class="field">과목 이름<input name="name" required maxlength="60" placeholder="예: 미적분학"></label><label class="field">강의실<input name="room" maxlength="100" placeholder="선택사항"></label><label class="field">수업 요일<select name="day" required>'+weekdayOptions+'</select></label><label class="field">시작 시간<input name="start" type="time" required value="09:00"></label><label class="field">종료 시간<input name="end" type="time" required value="10:15"></label></div><p class="muted">주 2회 이상 수업이라면 과목을 등록한 뒤 아래에서 수업 시간을 추가하세요.</p><button class="btn" type="submit">+ 과목 및 시간표 등록</button></form></section>';
  const list='<section class="card"><h3>내 과목</h3>'+(workspace.courses.map(c=>'<div class="item"><div><b>'+safe(c.name)+'</b><p class="muted">'+safe(c.room||"강의실 미설정")+'</p>'+(c.meetings||[]).map((m,i)=>'<div class="meeting-line">'+safe(days[m.day]+'요일 '+m.start+'–'+m.end)+' '+action("editmeeting",c.id+":"+i,"시간 수정")+' '+action("delmeeting",c.id+":"+i,"×",true)+'</div>').join("")+'</div><div class="actions">'+action("meeting",c.id,"+ 시간 추가")+action("editcourse",c.id,"과목명 수정")+action("delcourse",c.id,"삭제",true)+'</div></div>').join("")||'<p class="muted">아직 등록된 과목이 없습니다.</p>')+'</section>';
  return editor+timetableView()+list;
 }
@@ -167,12 +245,12 @@ function calendar(){
  }
  return '<section class="card"><div class="actions" style="justify-content:space-between"><h3>'+year+'년 '+(first.getMonth()+1)+'월</h3><div class="actions"><button class="btn alt" data-action="prevMonth">←</button><button class="btn alt" data-action="todayMonth">이번 달</button><button class="btn alt" data-action="nextMonth">→</button></div></div><p class="muted">과제·시험·기타 일정만 표시합니다. 정규 수업은 시간표에서 확인하세요.</p><div class="tt-scroll"><div class="calendar-grid" style="min-width:600px">'+["월","화","수","목","금","토","일"].map(x=>'<b>'+x+'</b>').join("")+days.join("")+'</div></div><div class="actions" style="margin-top:14px"><button class="btn alt" data-page="tasks" data-new-kind="event">+ 일정 등록</button></div></section>';
 }
-function settings(){title("설정","학기·개인화·데이터");return '<section class="card"><h3>내 학기</h3><form id="settingsForm"><label class="field">학기 이름<input name="semester" required value="'+safe(workspace.settings.semester)+'" placeholder="예: 2027년 1학기"></label><div class="cards"><label class="field">시작일<input type="date" name="start" value="'+safe(workspace.settings.start)+'"></label><label class="field">종료일<input type="date" name="end" value="'+safe(workspace.settings.end)+'"></label></div><label class="field">테마<select name="theme">'+["sage","rose","peach","lavender","blue","mono"].filter(x=>isPro()||["sage","mono"].includes(x)).map(x=>'<option '+(workspace.settings.theme===x?'selected':'')+' value="'+x+'">'+({sage:"Sage Mint",rose:"Soft Rose",peach:"Peach Cream",lavender:"Misty Lavender",blue:"Cloud Blue",mono:"Monotone"}[x])+'</option>').join("")+'</select></label><label><input type="checkbox" name="dark" '+(workspace.settings.dark?'checked':'')+'> 다크 모드</label><p><button class="btn">설정 저장</button></p></form></section><section class="card"><h3>데이터 백업</h3><p class="muted">내 데이터를 JSON 파일로 저장합니다. 중요한 기록은 별도로 보관하세요.</p><div class="actions"><button class="btn alt" id="export">JSON 내보내기</button><label class="btn alt" for="importfile">JSON 가져오기</label><input type="file" id="importfile" accept="application/json" hidden></div></section><section class="card"><h3>내 학습 데이터 관리</h3><p class="muted">학습 데이터 전체를 초기화합니다. 계정 자체는 유지되며 복구할 수 없습니다. 먼저 JSON 백업을 권장합니다.</p><button class="btn warn" id="wipeWorkspace">학습 데이터 전체 삭제</button></section><section class="card"><h3>계정</h3><p class="muted">'+safe(user?.email)+'</p><button class="btn warn" id="deleteaccount">계정 삭제 요청 안내</button></section>';}
+function settings(){title("설정","학기·개인화·데이터");return '<section class="card"><h3>내 학기</h3><form id="settingsForm"><label class="field">학기 이름<input name="semester" maxlength="100" required value="'+safe(workspace.settings.semester)+'" placeholder="예: 2027년 1학기"></label><div class="cards"><label class="field">시작일<input type="date" name="start" value="'+safe(workspace.settings.start)+'"></label><label class="field">종료일<input type="date" name="end" value="'+safe(workspace.settings.end)+'"></label></div><label class="field">테마<select name="theme">'+["sage","rose","peach","lavender","blue","mono"].filter(x=>isPro()||["sage","mono"].includes(x)).map(x=>'<option '+(workspace.settings.theme===x?'selected':'')+' value="'+x+'">'+({sage:"Sage Mint",rose:"Soft Rose",peach:"Peach Cream",lavender:"Misty Lavender",blue:"Cloud Blue",mono:"Monotone"}[x])+'</option>').join("")+'</select></label><label><input type="checkbox" name="dark" '+(workspace.settings.dark?'checked':'')+'> 다크 모드</label><p><button class="btn">설정 저장</button></p></form></section><section class="card"><h3>데이터 백업</h3><p class="muted">내 데이터를 JSON 파일로 저장합니다. 중요한 기록은 별도로 보관하세요.</p><div class="actions"><button class="btn alt" id="export">JSON 내보내기</button><label class="btn alt" for="importfile">JSON 가져오기</label><input type="file" id="importfile" accept="application/json" hidden></div></section><section class="card"><h3>내 학습 데이터 관리</h3><p class="muted">학습 데이터 전체를 초기화합니다. 계정 자체는 유지되며 복구할 수 없습니다. 먼저 JSON 백업을 권장합니다.</p><button class="btn warn" id="wipeWorkspace">학습 데이터 전체 삭제</button></section><section class="card"><h3>계정</h3><p class="muted">'+safe(user?.email)+'</p><button class="btn warn" id="deleteaccount">계정 영구 삭제</button></section>';}
 function plans(){title("FREE / PRO","내게 맞는 이용 방식");return '<div class="cards"><section class="card"><h2>FREE · 0원</h2><p>과목·시간표·과제·시험·자료 링크 무제한 · 강의 기록 20개</p><p>테마 2개 · 백업/복원 제공</p></section><section class="card"><h2>PRO · 연 '+Number(cfg.priceKrw||7900).toLocaleString('ko-KR')+'원</h2><p>모든 항목 개수 제한 해제 · 테마 6종</p><button class="btn" id="checkout" '+(!cfg.paymentEnabled?'disabled':'')+'>PRO 구매</button><p class="muted">'+(cfg.paymentEnabled?"결제 페이지로 이동합니다.":"결제 서비스 설정 후 구매할 수 있습니다.")+'</p></section></div>';}
 async function change(kind,entry,del=false){const previous=workspace[kind].slice();if(del)workspace[kind]=workspace[kind].filter(x=>x.id!==entry.id);else workspace[kind].push(entry);
  const saved=await persist();if(!saved)workspace[kind]=previous;render();return saved;}
-document.addEventListener("click",async e=>{
- const pg=e.target.closest("[data-page]");if(pg){editing=null;newTaskKind=pg.dataset.newKind==="event"?"event":"task";newTaskDate=null;page=pg.dataset.page;if(page==="journals"){selectedJournalCourse=null;journalFormOpen=false;journalQuery="";}if(page==="materials"){selectedMaterialCourse=null;materialFormOpen=false;materialQuery="";}render();return;}
+document.addEventListener("click",e=>{if(!e.target.closest("[data-page],[data-action]"))return;return runUI(async()=>{
+ const pg=e.target.closest("[data-page]");if(pg){if(dirty&&!confirm("저장하지 않은 입력을 버리고 이동할까요?"))return;dirty=false;editing=null;newTaskKind=pg.dataset.newKind==="event"?"event":"task";newTaskDate=null;page=pg.dataset.page;if(page==="journals"){selectedJournalCourse=null;journalFormOpen=false;journalQuery="";}if(page==="materials"){selectedMaterialCourse=null;materialFormOpen=false;materialQuery="";}render();return;}
  const el=e.target.closest("[data-action]");if(!el)return;const act=el.dataset.action,id=el.dataset.id;
  if(act==="selectSubject"){if(el.dataset.kind==="journals"){selectedJournalCourse=id;journalFormOpen=false;journalQuery="";}else{selectedMaterialCourse=id;materialFormOpen=false;materialQuery="";}editing=null;render();return;}
  if(act==="backSubjects"){if(el.dataset.kind==="journals"){selectedJournalCourse=null;journalFormOpen=false;}else{selectedMaterialCourse=null;materialFormOpen=false;}editing=null;render();return;}
@@ -195,19 +273,21 @@ document.addEventListener("click",async e=>{
  const start=prompt("시작 시간 (HH:MM)",prev.start);if(start===null)return;
  const end=prompt("종료 시간 (HH:MM)",prev.end);if(end===null)return;
  if(!/^[0-6]$/.test(day)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(end)||end<=start){alert("요일 또는 시작·종료 시간을 확인하세요.");return;}
+ if(act==="meeting"&&target.meetings.length>=50){alert("과목별 수업 시간은 50개까지 등록할 수 있습니다.");return;}
  if(act==="editmeeting")target.meetings[index]={day:Number(day),start,end};
  else target.meetings=[...(target.meetings||[]),{day:Number(day),start,end}];
- if(!(await persist())){if(act==="editmeeting")target.meetings[index]=prev;else target.meetings.pop();}render();return;
+ if(!(await persist())){if(act==="meeting"&&target.meetings.length>=50){alert("과목별 수업 시간은 50개까지 등록할 수 있습니다.");return;}
+ if(act==="editmeeting")target.meetings[index]=prev;else target.meetings.pop();}render();return;
  }
  if(act.startsWith("del")){if(!confirm("정말 삭제할까요?"))return;editing=null;await change(kind,item,true);return;}
- if(act==="editcourse"){const name=prompt("과목 이름",item.name);if(name===null)return;if(!name.trim()){alert("과목 이름을 입력해 주세요.");return;}const room=prompt("강의실 (선택)",item.room||"");if(room===null)return;const old={name:item.name,room:item.room};item.name=name.trim();item.room=room.trim();if(!(await persist()))Object.assign(item,old);render();}
-});
+ if(act==="editcourse"){const name=prompt("과목 이름",item.name);if(name===null)return;if(!name.trim()||name.trim().length>60){alert("과목 이름을 1~60자로 입력해 주세요.");return;}const room=prompt("강의실 (선택)",item.room||"");if(room===null)return;if(room.length>100){alert("강의실은 100자 이하여야 합니다.");return;}const old={name:item.name,room:item.room};item.name=name.trim();item.room=room.trim();if(!(await persist()))Object.assign(item,old);render();}
+});});
 document.addEventListener("input",e=>{if(e.target.id==="journalBody"){$("journalPreview").innerHTML=previewMarkdown(e.target.value);}});
 document.addEventListener("input",e=>{if(e.target.id==="journalSearch"||e.target.id==="materialSearch"){const id=e.target.id,pos=e.target.selectionStart;if(id==="journalSearch")journalQuery=e.target.value;else materialQuery=e.target.value;const activeForm=document.querySelector("#journalForm, #materialForm");const draft=activeForm?Array.from(activeForm.elements).filter(el=>el.name).map(el=>({name:el.name,value:el.value,checked:el.checked})):null;render();if(draft){const restored=document.querySelector("#journalForm, #materialForm");for(const field of draft){const el=Array.from(restored?.elements||[]).find(item=>item.name===field.name);if(!el)continue;el.value=field.value;if(el.type==="checkbox"||el.type==="radio")el.checked=field.checked;}const body=$("journalBody");if(body&&$("journalPreview"))$("journalPreview").innerHTML=previewMarkdown(body.value);}const input=$(id);input?.focus();try{input?.setSelectionRange(pos,pos);}catch{}}});
 document.addEventListener("submit",async e=>{const form=e.target;if(!["courseForm","taskForm","journalForm","materialForm","settingsForm"].includes(form.id))return;
- e.preventDefault();if(form.dataset.saving==="true")return;form.dataset.saving="true";const submitButton=form.querySelector('button[type="submit"],button:not([type])');if(submitButton)submitButton.disabled=true;
+ e.preventDefault();return runUI(async()=>{if(form.dataset.saving==="true")return;form.dataset.saving="true";const submitButton=form.querySelector('button[type="submit"],button:not([type])');if(submitButton)submitButton.disabled=true;
  try{const values=Object.fromEntries(new FormData(form).entries());
- if(form.id==="settingsForm"){const old=structuredClone(workspace.settings);workspace.settings={...workspace.settings,...values,dark:!!form.elements.dark.checked};if(!isPro()&&!["sage","mono"].includes(workspace.settings.theme))workspace.settings.theme="sage";if(!(await persist()))workspace.settings=old;render();return;}
+ if(form.id==="settingsForm"){if(values.start&&!validDate(values.start)||values.end&&!validDate(values.end)||values.start&&values.end&&values.end<values.start){alert("학기 시작일과 종료일을 확인해 주세요.");return;}const old=structuredClone(workspace.settings);workspace.settings={...workspace.settings,...values,dark:!!form.elements.dark.checked};if(!isPro()&&!["sage","mono"].includes(workspace.settings.theme))workspace.settings.theme="sage";if(!(await persist()))workspace.settings=old;render();return;}
  const kind=({courseForm:"courses",taskForm:"tasks",journalForm:"journals",materialForm:"materials"})[form.id];
  const current=editing?.kind===kind?workspace[kind].find(x=>x.id===editing.id):null;
  if(!current&&!gate(kind))return;
@@ -221,14 +301,14 @@ document.addEventListener("submit",async e=>{const form=e.target;if(!["courseFor
  if(kind==="journals"&&values.body.length>100000){alert("강의 기록은 100,000자 이하여야 합니다.");return;}
  if(current){const before=structuredClone(current);Object.assign(current,values);if(kind==="tasks"&&(before.date!==values.date||before.repeat!==values.repeat))current.doneDates={};const saved=await persist();if(!saved)Object.assign(current,before);else {editing=null;if(kind==="journals"){journalFormOpen=false;selectedJournalCourse=values.course_id||"";}if(kind==="materials"){materialFormOpen=false;selectedMaterialCourse=values.course_id||"";}}render();return;}
  const created=await change(kind,{id:uid(),...values,...(kind==="courses"?{meetings:[{day:Number(values.day),start:values.start,end:values.end}]}:{}),...(kind==="tasks"?{done:false,doneDates:{}}:{})});if(created){if(kind==="journals"){journalFormOpen=false;selectedJournalCourse=values.course_id||"";}if(kind==="materials"){materialFormOpen=false;selectedMaterialCourse=values.course_id||"";}render();}
- }finally{delete form.dataset.saving;if(submitButton)submitButton.disabled=false;}});
-document.addEventListener("click",async e=>{
- if(e.target.id==="logout"){await writeQueue.catch(()=>{});const {error}=await supa.auth.signOut();if(error){alert("로그아웃 실패: "+error.message);return;}user=null;workspace=defaults();plan="free";authView();}
+ }finally{delete form.dataset.saving;if(submitButton)submitButton.disabled=false;}});});
+document.addEventListener("click",e=>{if(!["logout","wipeWorkspace","export","deleteaccount","checkout"].includes(e.target.id))return;return runUI(async()=>{
+ if(e.target.id==="logout"){if(dirty&&!confirm("저장하지 않은 입력을 버리고 로그아웃할까요?"))return;await writeQueue.catch(()=>{});const {error}=await supa.auth.signOut();if(error){alert("로그아웃 실패: "+error.message);return;}clearAccount();authView();}
  if(e.target.id==="wipeWorkspace"){const typed=prompt("모든 수업·과제·기록·자료를 삭제하려면 '삭제'라고 입력해 주세요.");if(typed!=="삭제")return;const owner=user?.id;await writeQueue.catch(()=>{});if(!owner||owner!==user?.id)return;if(cloudVersion===null){alert("저장된 데이터가 없습니다. 다시 로그인해 주세요.");return;}const {data,error}=await supa.from("workspaces").delete().eq("user_id",owner).eq("updated_at",cloudVersion).select("user_id").maybeSingle();if(error){alert("삭제 실패: "+error.message);return;}if(!data){alert("다른 기기에서 데이터가 변경되었습니다. 다시 로그인해 주세요.");return;}cloudVersion=null;workspace=defaults();editing=null;page="home";render();alert("학습 데이터가 삭제되었습니다.");}
  if(e.target.id==="export"){const blob=new Blob([JSON.stringify({version:2,data:workspace},null,2)],{type:"application/json"});const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="university-os-backup.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
- if(e.target.id==="deleteaccount")alert("계정 및 서버 데이터 삭제 요청은 운영자에게 문의해 주세요. 셀프 삭제 기능은 정식 출시 전에 제공됩니다.");
+ if(e.target.id==="deleteaccount")$("deleteDialog").showModal();
  if(e.target.id==="checkout"){if(!cfg.paymentEnabled)return;const {data,error}=await supa.functions.invoke("create-checkout",{body:{}});if(error||!data?.checkoutUrl){alert("결제 시작 실패: "+(error?.message||"설정 확인 필요"));return;}location.href=data.checkoutUrl;}
-});
+});});
 
 function validDate(value){if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const parsed=new Date(value+"T12:00:00Z");return !Number.isNaN(parsed.getTime())&&parsed.toISOString().slice(0,10)===value;}
 function validResourceUrl(value){try{const url=new URL(value);return ["http:","https:"].includes(url.protocol)&&!!url.hostname&&!url.username&&!url.password;}catch{return false;}}
@@ -262,6 +342,28 @@ function validateBackupFile(raw,pro=false){
  return {settings:{semester:d.settings.semester||"",start:d.settings.start||"",end:d.settings.end||"",theme:d.settings.theme,dark:!!d.settings.dark},courses:d.courses,tasks:d.tasks,journals:d.journals,materials:d.materials};
 }
 
-document.addEventListener("change",async e=>{if(e.target.id!=="importfile")return;const file=e.target.files[0];if(!file)return;try{if(file.size>2*1024*1024)throw Error("백업 파일이 2MB를 초과합니다.");const parsed=JSON.parse(await file.text()),d=validateBackupFile(parsed,isPro());if(!confirm("현재 데이터를 백업 데이터로 바꿀까요?"))return;const old=workspace;workspace=d;if(!(await persist()))workspace=old;render();}catch(err){alert(err.message)}});
-async function init(){if(!cfg.supabaseUrl||!cfg.supabaseAnonKey){authView();return;}try{supa=createClient(cfg.supabaseUrl,cfg.supabaseAnonKey);const {data:{session}}=await supa.auth.getSession();if(session)await enter();else authView();supa.auth.onAuthStateChange((event)=>{if(event==="PASSWORD_RECOVERY"){showRecovery();}else if(event==="SIGNED_OUT"){user=null;authView();}});}catch(err){authView();message(err.message);}}
+document.addEventListener("change",e=>{if(e.target.id!=="importfile")return;return runUI(async()=>{const file=e.target.files[0];if(!file)return;try{if(file.size>2*1024*1024)throw Error("백업 파일이 2MB를 초과합니다.");const parsed=JSON.parse(await file.text()),d=validateBackupFile(parsed,isPro());if(!confirm("현재 데이터를 백업 데이터로 바꿀까요?"))return;const old=workspace;workspace=d;if(!(await persist()))workspace=old;render();}catch(err){alert(err.message)}});});
+document.addEventListener('input',e=>{if(e.target.closest('#content form'))dirty=true;});
+window.addEventListener('beforeunload',e=>{if(pendingWrites||uiBusy||dirty){e.preventDefault();e.returnValue='';}});
+window.addEventListener('online',updateSyncStatus);window.addEventListener('offline',updateSyncStatus);
+$('reloadCloud').onclick=async()=>{if(uiBusy||accountTransition)return;if(!confirm('저장하지 않은 입력은 사라집니다. 필요한 내용을 복사하거나 JSON 백업한 뒤 최신 데이터를 불러올까요?'))return;authChanged('INITIAL_SESSION',{user});};
+$('cancelDelete').onclick=()=>{if(uiBusy)return;$('deleteForm').reset();$('deleteDialog').close();};
+$('deleteDialog').addEventListener('cancel',e=>{if(uiBusy)e.preventDefault();else $('deleteForm').reset();});
+$('deleteForm').onsubmit=e=>{e.preventDefault();return runUI(async()=>{
+ if($('deleteConfirmation').value!=='계정 삭제'){return;}
+ const owner=user?.id;if(!owner)return;
+ const password=$('deletePassword').value;$('deletePassword').value='';
+ const button=$('confirmDelete');button.disabled=true;$('deleteMessage').textContent='계정 삭제 중…';
+ try{await writeQueue.catch(()=>{});if(owner!==user?.id)throw Error('계정이 변경되었습니다.');
+ const {data,error}=await supa.functions.invoke('delete-account',{body:{password,confirmation:'계정 삭제'}});
+ if(error||!data?.deleted)throw Error('삭제하지 못했습니다. 비밀번호와 연결 상태를 확인해 주세요. 문제가 계속되면 운영자에게 문의해 주세요.');
+ // Deletion has succeeded even if session revocation returns an already-deleted-user error.
+ await supa.auth.signOut({scope:'local'}).catch(()=>{});
+ clearAccount();$('deleteDialog').close();$('deleteForm').reset();authNotice='계정과 클라우드 학습 데이터가 삭제되었습니다.';authView();
+ }catch(err){$('deleteMessage').textContent=err.message;}finally{button.disabled=false;}
+ });};
+async function init(){if(!cfg.supabaseUrl||!cfg.supabaseAnonKey){authView();return;}try{
+ supa=createClient(cfg.supabaseUrl,cfg.supabaseAnonKey);
+ supa.auth.onAuthStateChange(authChanged);
+ }catch(err){authView();message(err.message);}}
 init();
